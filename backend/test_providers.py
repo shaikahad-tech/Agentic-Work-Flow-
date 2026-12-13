@@ -69,3 +69,39 @@ class GeminiTests(unittest.TestCase):
 
         with self.assertRaisesRegex(ValueError, "google returned no text"):
             self.complete(blocked)
+
+
+class AntiFakeGuardTests(unittest.TestCase):
+    """The pipeline must never run against a placeholder / sentinel key."""
+
+    def _no_request_allowed(self, request):
+        self.fail("A placeholder key must be rejected before any provider call.")
+
+    def _call(self, key):
+        def transport(request):
+            return self._no_request_allowed(request)
+
+        client = httpx.Client(transport=httpx.MockTransport(transport))
+        with patch("llm.providers.httpx.Client", return_value=client):
+            return chat_completion({"google": key}, "gemini-3.5-flash-lite", "", "Say hello")
+
+    def test_placeholder_keys_are_rejected_before_calling_the_provider(self):
+        for key in ("sk-...", "sk-ant-...", "AIza...", "changeme", "YOUR-API-KEY", "none", "  "):
+            with self.subTest(key=key):
+                with self.assertRaisesRegex(ValueError, "placeholder|No API key configured"):
+                    self._call(key)
+
+    def test_real_looking_key_still_reaches_the_provider(self):
+        def generate(request):
+            self.assertEqual(request.headers["x-goog-api-key"], "AIzaSyReal_Looking_Key_01234567890")
+            return httpx.Response(200, json={"candidates": [
+                {"content": {"parts": [{"text": "Hello!"}]}},
+            ]})
+
+        client = httpx.Client(transport=httpx.MockTransport(generate))
+        with patch("llm.providers.httpx.Client", return_value=client):
+            result = chat_completion(
+                {"google": "AIzaSyReal_Looking_Key_01234567890"},
+                "gemini-3.5-flash-lite", "", "Say hello",
+            )
+        self.assertEqual(result, "Hello!")

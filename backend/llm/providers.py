@@ -163,6 +163,34 @@ def _google_chat(
 
 
 # ---------------------------------------------------------------------------
+# Anti-fake guard
+#
+# The pipeline must only ever return text produced by a real provider call.
+# A placeholder / sentinel key (e.g. the UI hint "sk-...") would otherwise be
+# sent to the provider and, depending on the provider, could look like a
+# working run.  Reject such keys up front so the pipeline fails loudly instead
+# of pretending to run against a real account.
+# ---------------------------------------------------------------------------
+
+_PLACEHOLDER_KEYS = frozenset({
+    "sk-...", "sk-ant-...", "aiza...",
+    "your-api-key", "your_api_key", "api-key", "apikey",
+    "changeme", "change-me", "replace-me", "placeholder",
+    "none", "null", "xxx", "todo",
+})
+
+
+def _is_placeholder_key(key: str) -> bool:
+    """True if ``key`` is obviously a stand-in rather than a real API key.
+
+    Real provider keys never contain an ellipsis, and the exact strings below
+    are UI hints or common dummy values — never valid credentials.
+    """
+    lowered = key.lower()
+    return "..." in key or "…" in key or lowered in _PLACEHOLDER_KEYS
+
+
+# ---------------------------------------------------------------------------
 # Public API
 # ---------------------------------------------------------------------------
 
@@ -182,11 +210,17 @@ def chat_completion(
     if not isinstance(model, str) or not model:
         raise ValueError("Choose an LLM model.")
     provider = _provider_for(model)
-    key = api_keys.get(provider, "")
+    key = (api_keys.get(provider) or "").strip()
     if not key:
         raise ValueError(
             f"No API key configured for provider '{provider}'. "
             f"Set the {provider} API key in the UI settings panel."
+        )
+    if _is_placeholder_key(key):
+        raise ValueError(
+            f"The {provider} API key looks like a placeholder, not a real key. "
+            f"Enter your real {provider} API key in Settings — the pipeline only "
+            f"runs against live providers."
         )
 
     completion = {
