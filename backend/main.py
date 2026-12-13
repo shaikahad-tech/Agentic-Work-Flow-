@@ -2,7 +2,7 @@
 Agentic Work Flow — backend API.
 
 Provides:
-  GET  /                          — health check
+  GET  /healthz                   — health check
   GET  /models                    — list available LLM models by provider
   GET  /keys                      — check which API keys are configured
   POST /pipelines/parse           — analyse a pipeline (node/edge count, DAG)
@@ -17,16 +17,38 @@ from __future__ import annotations
 
 import os
 from collections import defaultdict, deque
-from typing import Any
+from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel, Field
+from fastapi.middleware.trustedhost import TrustedHostMiddleware
+from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, ConfigDict, Field
 
-from engine import execute_pipeline
+from engine import execute_pipeline, validate_graph
 from llm import AVAILABLE_MODELS, ALL_MODELS
 
 app = FastAPI(title="Agentic Work Flow API", version="1.0.0")
+
+allowed_hosts = os.environ.get("APP_ALLOWED_HOSTS")
+if allowed_hosts:
+    app.add_middleware(
+        TrustedHostMiddleware,
+        allowed_hosts=[host.strip() for host in allowed_hosts.split(",") if host.strip()],
+    )
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error(_request: Request, exc: RequestValidationError):
+    # Validation errors can include supplied API keys in the rejected input.
+    detail = [
+        {field: error[field] for field in ("loc", "msg", "type")}
+        for error in exc.errors()
+    ]
+    return JSONResponse(status_code=422, content={"detail": detail})
+
 
 # Allow the React dev server to call this API.
 app.add_middleware(
@@ -45,16 +67,14 @@ app.add_middleware(
 class Node(BaseModel):
     id: str
 
-    class Config:
-        extra = "allow"
+    model_config = ConfigDict(extra="allow")
 
 
 class Edge(BaseModel):
     source: str
     target: str
 
-    class Config:
-        extra = "allow"
+    model_config = ConfigDict(extra="allow")
 
 
 class Pipeline(BaseModel):
@@ -62,14 +82,12 @@ class Pipeline(BaseModel):
     edges: list[Edge]
 
 
-class RunRequest(BaseModel):
+class RunRequest(Pipeline):
     """Request body for /pipelines/run.
 
     ``api_keys`` is optional — if omitted the backend falls back to
     environment variables (OPENAI_API_KEY, ANTHROPIC_API_KEY, GOOGLE_API_KEY).
     """
-    nodes: list[dict]
-    edges: list[dict]
     api_keys: dict[str, str] = Field(default_factory=dict)
 
 
@@ -131,7 +149,7 @@ def _resolve_api_keys(request_keys: dict[str, str]) -> dict[str, str]:
 # Endpoints
 # ---------------------------------------------------------------------------
 
-@app.get("/")
+@app.get("/healthz")
 def read_root():
     return {"Ping": "Pong"}
 
@@ -159,6 +177,13 @@ def get_keys():
 @app.post("/pipelines/parse")
 def parse_pipeline(pipeline: Pipeline):
     """Analyse a pipeline — count nodes/edges and check if it's a DAG."""
+    try:
+        validate_graph(
+            [node.id for node in pipeline.nodes],
+            [edge.model_dump() for edge in pipeline.edges],
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     return {
         "num_nodes": len(pipeline.nodes),
         "num_edges": len(pipeline.edges),
@@ -176,5 +201,19 @@ def run_pipeline(req: RunRequest):
     """
     api_keys = _resolve_api_keys(req.api_keys)
 
-    result = execute_pipeline(req.nodes, req.edges, api_keys)
+    result = execute_pipeline(
+        [node.model_dump() for node in req.nodes],
+        [edge.model_dump() for edge in req.edges],
+        api_keys,
+    )
     return result
+
+
+# Match API routes first, then serve the optional production React build.
+frontend_dist = Path(
+    os.environ.get("FRONTEND_DIST", Path(__file__).resolve().parents[1] / "frontend" / "build")
+)
+if frontend_dist.is_dir():
+    app.mount("/", StaticFiles(directory=frontend_dist, html=True), name="frontend")
+else:
+    app.add_api_route("/", read_root, include_in_schema=False)

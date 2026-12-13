@@ -25,6 +25,5 @@ Thumbs.db
 .idea/
 .vscode/
 
-# Lock files
-package-lock.json
+# Local scratch file
 zinrBR65

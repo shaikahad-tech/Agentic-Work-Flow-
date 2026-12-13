@@ -21,14 +21,14 @@ const PROVIDERS = [
     id: 'anthropic',
     label: 'Anthropic',
     placeholder: 'sk-ant-...',
-    hint: 'For Claude 3.5 Sonnet, Haiku, Opus',
+    hint: 'For Claude models',
     url: 'https://console.anthropic.com/settings/keys',
   },
   {
     id: 'google',
     label: 'Google',
     placeholder: 'AIza...',
-    hint: 'For Gemini 1.5 Pro, Gemini 2.0 Flash',
+    hint: 'For Gemini models',
     url: 'https://aistudio.google.com/app/apikey',
   },
 ];

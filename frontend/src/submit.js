@@ -13,8 +13,6 @@ import { useStore } from './store';
 import { shallow } from 'zustand/shallow';
 import { getApiKeys } from './settings';
 
-const API_BASE = 'http://localhost:8000';
-
 const selector = (state) => ({
   nodes: state.nodes,
   edges: state.edges,
@@ -144,7 +142,7 @@ export const SubmitButton = () => {
     setError(null);
     setAnalyzeResult(null);
     try {
-      const response = await fetch(`${API_BASE}/pipelines/parse`, {
+      const response = await fetch('/pipelines/parse', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ nodes, edges }),
@@ -155,7 +153,7 @@ export const SubmitButton = () => {
     } catch (err) {
       setError(
         err.message.includes('fetch')
-          ? 'Could not reach the backend. Is it running on http://localhost:8000?'
+          ? 'Could not reach the pipeline service.'
           : err.message
       );
       setModal('analyze');
@@ -170,7 +168,7 @@ export const SubmitButton = () => {
     setRunResult(null);
     try {
       const apiKeys = getApiKeys();
-      const response = await fetch(`${API_BASE}/pipelines/run`, {
+      const response = await fetch('/pipelines/run', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ nodes, edges, api_keys: apiKeys }),
@@ -182,7 +180,7 @@ export const SubmitButton = () => {
     } catch (err) {
       setError(
         err.message.includes('fetch')
-          ? 'Could not reach the backend. Is it running on http://localhost:8000?'
+          ? 'Could not reach the pipeline service.'
           : err.message
       );
       setModal('run');

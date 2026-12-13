@@ -3,27 +3,13 @@
 // Now includes provider, model, temperature, and max_tokens fields so the
 // backend can route to the right LLM API.
 
-import { createNode } from './BaseNode';
+import { createContext, useContext } from 'react';
+import { BaseNode } from './BaseNode';
 
-const ALL_MODELS = [
-  // OpenAI
-  'gpt-4o',
-  'gpt-4o-mini',
-  'gpt-4-turbo',
-  'gpt-3.5-turbo',
-  'o1-mini',
-  'o3-mini',
-  // Anthropic
-  'claude-3-5-sonnet-20241022',
-  'claude-3-5-haiku-20241022',
-  'claude-3-opus-20240229',
-  // Google
-  'gemini-1.5-pro',
-  'gemini-1.5-flash',
-  'gemini-2.0-flash',
-];
+const DEFAULT_MODEL = 'gemini-3.5-flash-lite';
+export const ModelCatalog = createContext([DEFAULT_MODEL]);
 
-export const LLMNode = createNode({
+const config = {
   title: 'LLM',
   icon: '✦',
   description: 'Query a large language model',
@@ -33,13 +19,6 @@ export const LLMNode = createNode({
   ],
   outputs: [{ id: 'response', label: 'response' }],
   fields: [
-    {
-      name: 'model',
-      label: 'Model',
-      type: 'select',
-      options: ALL_MODELS,
-      default: 'gpt-4o',
-    },
     {
       name: 'temperature',
       label: 'Temperature',
@@ -55,4 +34,18 @@ export const LLMNode = createNode({
       default: '1000',
     },
   ],
-});
+};
+
+export const LLMNode = (props) => {
+  const models = useContext(ModelCatalog);
+  const options = [...new Set([DEFAULT_MODEL, ...models, ...(props.data?.model ? [props.data.model] : [])])];
+  const modelField = {
+    name: 'model',
+    label: 'Model',
+    type: 'select',
+    options,
+    default: DEFAULT_MODEL,
+  };
+
+  return <BaseNode {...props} config={{ ...config, fields: [modelField, ...config.fields] }} />;
+};

@@ -12,7 +12,8 @@ provider it's talking to.
 
 from __future__ import annotations
 
-import json
+import re
+from json import JSONDecodeError
 from typing import Any
 
 import httpx
@@ -124,7 +125,9 @@ def _google_chat(
     temperature: float,
     max_tokens: int,
 ) -> str:
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
+    if not re.fullmatch(r"gemini-[a-z0-9][a-z0-9.-]*", model):
+        raise ValueError("Invalid Gemini model ID.")
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 
     contents: list[dict[str, Any]] = [{"role": "user", "parts": [{"text": prompt}]}]
     body: dict[str, Any] = {
@@ -139,7 +142,7 @@ def _google_chat(
 
     resp = client.post(
         url,
-        headers={"Content-Type": "application/json"},
+        headers={"x-goog-api-key": api_key},
         json=body,
         timeout=120,
     )
@@ -149,7 +152,7 @@ def _google_chat(
     if not candidates:
         return ""
     parts = candidates[0].get("content", {}).get("parts", [])
-    return "".join(p.get("text", "") for p in parts)
+    return "".join(p.get("text", "") for p in parts if not p.get("thought"))
 
 
 # ---------------------------------------------------------------------------
@@ -169,21 +172,35 @@ def chat_completion(
     ``api_keys`` is a dict with keys ``openai``, ``anthropic``, ``google``
     (any subset may be present; only the key for the routed provider is used).
     """
+    if not isinstance(model, str) or not model:
+        raise ValueError("Choose an LLM model.")
     provider = _provider_for(model)
     key = api_keys.get(provider, "")
     if not key:
         raise ValueError(
-            f"No API key configured for provider '{provider}' (model '{model}'). "
+            f"No API key configured for provider '{provider}'. "
             f"Set the {provider} API key in the UI settings panel."
         )
 
-    with httpx.Client() as client:
-        if provider == "openai":
-            return _openai_chat(client, key, model, system, prompt, temperature, max_tokens)
-        elif provider == "anthropic":
-            return _anthropic_chat(client, key, model, system, prompt, temperature, max_tokens)
-        else:
-            return _google_chat(client, key, model, system, prompt, temperature, max_tokens)
+    completion = {
+        "openai": _openai_chat,
+        "anthropic": _anthropic_chat,
+        "google": _google_chat,
+    }[provider]
+    try:
+        with httpx.Client() as client:
+            output = completion(client, key, model, system, prompt, temperature, max_tokens)
+    except httpx.HTTPStatusError as error:
+        raise ValueError(f"{provider} rejected the request (HTTP {error.response.status_code}).") from None
+    except httpx.TimeoutException:
+        raise ValueError(f"{provider} timed out.") from None
+    except httpx.RequestError:
+        raise ValueError(f"Could not reach {provider}.") from None
+    except (TypeError, KeyError, IndexError, AttributeError, JSONDecodeError):
+        raise ValueError(f"{provider} returned an unexpected response.") from None
+    if not isinstance(output, str) or not output.strip():
+        raise ValueError(f"{provider} returned no text. Check the prompt or increase Max Tokens.")
+    return output
 
 
 # ---------------------------------------------------------------------------
@@ -196,18 +213,14 @@ AVAILABLE_MODELS = {
         "gpt-4o-mini",
         "gpt-4-turbo",
         "gpt-3.5-turbo",
-        "o1-mini",
-        "o3-mini",
     ],
     "anthropic": [
-        "claude-3-5-sonnet-20241022",
-        "claude-3-5-haiku-20241022",
-        "claude-3-opus-20240229",
+        "claude-sonnet-4-6",
+        "claude-haiku-4-5-20251001",
     ],
     "google": [
-        "gemini-1.5-pro",
-        "gemini-1.5-flash",
-        "gemini-2.0-flash",
+        "gemini-3.5-flash-lite",
+        "gemini-3.8-flash",
     ],
 }
 

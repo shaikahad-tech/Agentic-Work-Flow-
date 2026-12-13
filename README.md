@@ -14,8 +14,8 @@ integration.**
 - **Backend execution engine** — nodes execute in topological order; each
   node type has a handler that receives upstream outputs and produces its
   own output.
-- **Real LLM calls** — OpenAI (GPT-4o, GPT-4o-mini, o1, o3, …), Anthropic
-  (Claude 3.5 Sonnet/Haiku/Opus), and Google Gemini (1.5 Pro, 2.0 Flash).
+- **Real LLM calls** — OpenAI, Anthropic Claude, and Google Gemini.
+  New LLM nodes select Gemini 3.5 Flash-Lite by default.
   No provider SDK required — all calls go through `httpx`.
 - **API key management** — a settings panel (⚙ icon) lets you enter keys
   in the browser. Keys are stored in `localStorage` and sent with each run
@@ -65,27 +65,57 @@ uvicorn main:app --reload
 
 The backend runs on http://localhost:8000.
 
-Optional: copy `.env.example` to `.env` and add API keys there as a
-fallback (the UI settings panel takes priority):
+To configure backend keys for local development, copy `.env.example` to
+`.env`, edit the file, and start Uvicorn with `--env-file`. Keys supplied
+through the settings panel take priority.
 
 ```bash
 cp .env.example .env
 # Edit .env with your keys
+uvicorn main:app --reload --env-file .env
 ```
 
 ### Frontend
 
 ```bash
 cd frontend
-npm install
+npm ci
 npm start
 ```
 
 The frontend runs on http://localhost:3000.
 
+### Production build on one server
+
+From the repository root, use Python 3.12 and Node.js 22 or later.
+
+```bash
+npm --prefix frontend ci
+npm --prefix frontend run build
+python3.12 -m venv backend/venv
+backend/venv/bin/python -m pip install -r backend/requirements.txt
+APP_ALLOWED_HOSTS=127.0.0.1,localhost backend/venv/bin/python -m uvicorn main:app --app-dir backend --host 127.0.0.1 --port 8080
+```
+
+Open http://127.0.0.1:8080. FastAPI serves the React build and API from
+the same origin. For remote access, put the server behind an authenticated
+HTTPS reverse proxy and set `APP_ALLOWED_HOSTS` to the hostname it forwards.
+
+Set `APP_API_ORIGINS` on the backend to a comma-separated list of trusted
+HTTPS origins to enable API Request nodes. For example, set it to
+`https://api.example.com,https://weather.example.com`. An empty list
+blocks outbound requests from these nodes. Redirects are disabled.
+
+### Tests
+
+```bash
+backend/venv/bin/python -m unittest discover -s backend -v
+CI=true npm --prefix frontend test -- --watchAll=false --runInBand
+```
+
 ## Adding API keys
 
-1. Open the app at http://localhost:3000
+1. Open the app
 2. Click the **⚙** gear icon in the top-right
 3. Enter your API keys for OpenAI, Anthropic, and/or Google
 4. Click **Save keys**
@@ -114,9 +144,9 @@ Get API keys from:
 | **Input** | Injects data. Type the value in the "Value" field, or connect an upstream node. |
 | **Text** | Templates text with `{{variable}}` placeholders. Each unique variable creates an input handle. |
 | **LLM** | Calls a real LLM. Connect a system prompt and/or prompt via the input handles, or use the generic "value" input as the prompt. |
-| **API Request** | Calls an external HTTP endpoint (GET/POST/PUT/DELETE). |
+| **API Request** | Calls an approved HTTPS endpoint (GET/POST/PUT/DELETE). |
 | **Math** | Arithmetic on two numbers (add/subtract/multiply/divide). |
-| **Condition** | Branch on a comparison expression (e.g. `value > 10`). |
+| **Condition** | Pass the input to the selected branch using a numeric comparison such as `value > 10`. |
 | **Delay** | Pauses execution for N seconds. |
 | **Output** | Collects the final result. |
 | **Note** | Annotation — produces no output. |
@@ -126,7 +156,7 @@ Get API keys from:
 1. Add an **Input** node, type your text in the "Value" field
 2. Add a **Text** node, write `Summarize the following text: {{value}}`
 3. Connect Input → Text (value handle)
-4. Add an **LLM** node, select `gpt-4o-mini`
+4. Add an **LLM** node, select `gemini-3.5-flash-lite`
 5. Connect Text → LLM (prompt handle)
 6. Add an **Output** node
 7. Connect LLM → Output
@@ -135,7 +165,7 @@ Get API keys from:
 ### Example: Multi-model comparison
 
 1. Add an **Input** node with your prompt
-2. Add two **LLM** nodes — one with `gpt-4o`, one with `claude-3-5-sonnet-20241022`
+2. Add two **LLM** nodes — one with `gpt-4o`, one with `claude-sonnet-4-6`
 3. Connect Input → both LLM nodes (prompt handles)
 4. Add two **Output** nodes, connect each LLM to its own output
 5. Click **▶ Run pipeline** — you'll see both responses in the results modal
@@ -144,7 +174,7 @@ Get API keys from:
 
 | Method | Path | Description |
 |--------|------|-------------|
-| GET | `/` | Health check |
+| GET | `/healthz` | Health check |
 | GET | `/models` | List available LLM models by provider |
 | GET | `/keys` | Check which providers have env-var keys configured |
 | POST | `/pipelines/parse` | Analyse a pipeline (node/edge count, DAG check) |
@@ -187,8 +217,4 @@ Response:
 
 ## Supported models
 
-| Provider | Models |
-|----------|--------|
-| OpenAI | gpt-4o, gpt-4o-mini, gpt-4-turbo, gpt-3.5-turbo, o1-mini, o3-mini |
-| Anthropic | claude-3-5-sonnet-20241022, claude-3-5-haiku-20241022, claude-3-opus-20240229 |
-| Google | gemini-1.5-pro, gemini-1.5-flash, gemini-2.0-flash |
+The model picker and `GET /models` use the catalogue in `backend/llm/providers.py`.

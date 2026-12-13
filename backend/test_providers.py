@@ -1,0 +1,53 @@
+import json
+import unittest
+from unittest.mock import patch
+
+import httpx
+
+from llm import chat_completion
+
+
+class GeminiTests(unittest.TestCase):
+    def complete(self, transport, model="gemini-3.5-flash-lite"):
+        client = httpx.Client(transport=httpx.MockTransport(transport))
+        with patch("llm.providers.httpx.Client", return_value=client):
+            return chat_completion({"google": "test-key"}, model, "Be concise", "Say hello")
+
+    def test_authentication_header_and_visible_answer(self):
+        def generate(request):
+            self.assertEqual(
+                str(request.url),
+                "https://generativelanguage.googleapis.com/v1beta/models/"
+                "gemini-3.5-flash-lite:generateContent",
+            )
+            self.assertEqual(request.headers["x-goog-api-key"], "test-key")
+            payload = json.loads(request.content)
+            self.assertEqual(payload["systemInstruction"]["parts"], [{"text": "Be concise"}])
+            self.assertEqual(payload["contents"][0]["parts"], [{"text": "Say hello"}])
+            return httpx.Response(200, json={"candidates": [{"content": {"parts": [
+                {"text": "Internal reasoning", "thought": True},
+                {"text": "Hello!"},
+            ]}}]})
+
+        self.assertEqual(self.complete(generate), "Hello!")
+
+    def test_rejection_does_not_return_provider_body(self):
+        def reject(request):
+            return httpx.Response(403, json={"error": "The key test-key was rejected."})
+
+        with self.assertRaisesRegex(ValueError, r"^google rejected the request \(HTTP 403\)\.$"):
+            self.complete(reject)
+
+    def test_invalid_model_is_rejected_before_sending(self):
+        def unexpected_request(request):
+            self.fail("The provider should not receive a malformed model ID.")
+
+        with self.assertRaisesRegex(ValueError, "Invalid Gemini model ID"):
+            self.complete(unexpected_request, model="gemini-invalid model")
+
+    def test_no_text_is_reported_as_an_error(self):
+        def blocked(request):
+            return httpx.Response(200, json={"promptFeedback": {"blockReason": "SAFETY"}})
+
+        with self.assertRaisesRegex(ValueError, "google returned no text"):
+            self.complete(blocked)

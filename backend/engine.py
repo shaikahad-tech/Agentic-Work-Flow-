@@ -22,8 +22,9 @@ re-run the same work.
 
 from __future__ import annotations
 
-import asyncio
 import json
+import os
+import operator
 import re
 import time
 from collections import defaultdict, deque
@@ -41,6 +42,21 @@ except ImportError:
 # Graph utilities
 # ---------------------------------------------------------------------------
 
+def validate_graph(node_ids: list[str], edges: list[dict]) -> None:
+    if any(not isinstance(node_id, str) or not node_id.strip() for node_id in node_ids):
+        raise ValueError("Every node must have a non-empty string ID.")
+    ids = set(node_ids)
+    if len(ids) != len(node_ids):
+        raise ValueError("Pipeline contains duplicate node IDs.")
+    for edge in edges:
+        source, target = edge.get("source"), edge.get("target")
+        if not all(isinstance(endpoint, str) and endpoint in ids for endpoint in (source, target)):
+            raise ValueError("Every edge must connect two existing nodes.")
+        if any(edge.get(handle) is not None and not isinstance(edge[handle], str)
+               for handle in ("sourceHandle", "targetHandle")):
+            raise ValueError("Edge handles must be strings or null.")
+
+
 def _topological_order(
     node_ids: list[str],
     edges: list[dict],
@@ -50,10 +66,9 @@ def _topological_order(
     in_degree: dict[str, int] = {nid: 0 for nid in node_ids}
 
     for edge in edges:
-        src, tgt = edge.get("source"), edge.get("target")
-        if src in in_degree and tgt in in_degree:
-            adjacency[src].append(tgt)
-            in_degree[tgt] += 1
+        src, tgt = edge["source"], edge["target"]
+        adjacency[src].append(tgt)
+        in_degree[tgt] += 1
 
     queue = deque(nid for nid, deg in in_degree.items() if deg == 0)
     order: list[str] = []
@@ -72,10 +87,15 @@ def _topological_order(
     return order
 
 
+def _handle_key(node_id: str, handle: str | None) -> str:
+    return (handle or "").removeprefix(f"{node_id}-")
+
+
 def _build_inputs(
     node_id: str,
     edges: list[dict],
     outputs: dict[str, Any],
+    branches: dict[str, str | None],
 ) -> dict[str, Any]:
     """Resolve the inputs for a node by looking at incoming edges.
 
@@ -85,23 +105,16 @@ def _build_inputs(
     """
     resolved: dict[str, Any] = {}
     for edge in edges:
-        if edge.get("target") != node_id:
-            continue
         src = edge["source"]
-        upstream_val = outputs.get(src)
+        if src not in outputs:
+            continue
+        if src in branches:
+            source_handle = _handle_key(src, edge.get("sourceHandle"))
+            if branches[src] is None or (source_handle and source_handle != branches[src]):
+                continue
 
-        # The target handle tells us WHICH input slot of this node the edge
-        # fills.  React Flow handle ids are "<nodeId>-<handleId>", so we strip
-        # the node id prefix.  Node ids can contain hyphens, so we can't just
-        # split on the first "-".
-        target_handle = edge.get("targetHandle", "")
-        if target_handle.startswith(node_id + "-"):
-            handle_key = target_handle[len(node_id) + 1:]
-        elif target_handle:
-            handle_key = target_handle
-        else:
-            handle_key = "value"
-
+        upstream_val = outputs[src]
+        handle_key = _handle_key(node_id, edge.get("targetHandle")) or "value"
         resolved[handle_key] = upstream_val
         # also provide a generic "value" key for convenience (first edge wins)
         resolved.setdefault("value", upstream_val)
@@ -162,7 +175,7 @@ def _handle_text(node: dict, inputs: dict, api_keys: dict) -> str:
 
 def _handle_llm(node: dict, inputs: dict, api_keys: dict) -> str:
     data = _data(node)
-    model = data.get("model", "gpt-4o")
+    model = data.get("model", "gemini-3.5-flash-lite")
     system = str(inputs.get("system", "")) or data.get("systemPrompt", "")
     prompt = str(inputs.get("prompt", "")) or data.get("prompt", "")
     if not prompt:
@@ -182,9 +195,20 @@ def _handle_api(node: dict, inputs: dict, api_keys: dict) -> str:
     if not url:
         return ""
 
+    url = httpx.URL(url)
+    origin = (url.scheme, url.host, url.port)
+    allowed_origins = {
+        (allowed.scheme, allowed.host, allowed.port)
+        for entry in os.environ.get("APP_API_ORIGINS", "").split(",")
+        if entry.strip()
+        for allowed in [httpx.URL(entry.strip())]
+    }
+    if url.scheme != "https" or url.userinfo or origin not in allowed_origins:
+        raise ValueError("API Request nodes require an HTTPS origin configured in APP_API_ORIGINS.")
+
     body = inputs.get("body") or inputs.get("value")
 
-    with httpx.Client(timeout=30) as client:
+    with httpx.Client(timeout=30, trust_env=False, follow_redirects=False) as client:
         kwargs: dict[str, Any] = {"method": method}
         if body and method in ("POST", "PUT", "PATCH"):
             if isinstance(body, (dict, list)):
@@ -231,51 +255,31 @@ def _handle_math(node: dict, inputs: dict, api_keys: dict) -> str:
     return str(result)
 
 
-def _handle_condition(node: dict, inputs: dict, api_keys: dict) -> str:
-    """Evaluate a simple condition expression like 'value > 10'.
+_COMPARISONS = {
+    ">=": operator.ge, "<=": operator.le, "!=": operator.ne,
+    "==": operator.eq, ">": operator.gt, "<": operator.lt,
+}
 
-    Returns the stringified upstream value tagged with the branch taken so
-    both downstream paths can receive it.  The frontend can use this to
-    route — but since execution walks all nodes, we simply pass the value
-    through and include the branch result.
-    """
-    data = _data(node)
-    expr = data.get("expression", "")
-    val = inputs.get("value", "")
 
-    # Try numeric comparison
+def _handle_condition(node: dict, inputs: dict, api_keys: dict) -> tuple[str, str]:
+    """Return the upstream value and the output handle selected by the comparison."""
+    expression = _data(node).get("expression", "").strip()
+    match = re.fullmatch(r"value\s*(>=|<=|!=|==|>|<)\s*(.+)", expression)
+    if not match:
+        raise ValueError("Enter a comparison such as 'value > 10'.")
+
+    operation, operand = match.groups()
+    value = str(inputs.get("value", ""))
+    compare = _COMPARISONS[operation]
     try:
-        num_val = float(val)
-        # Replace 'value' in the expression with the actual number
-        safe_expr = expr.replace("value", str(num_val))
-        # Very limited safe evaluation: only comparison operators and numbers
-        result = _safe_compare(safe_expr)
-        return str(val)
-    except (ValueError, TypeError):
-        # String comparison (equality / contains)
-        return str(val)
-
-
-def _safe_compare(expr: str) -> bool:
-    """Evaluate a simple comparison expression safely."""
-    for op_str, op_func in [
-        (">=", lambda a, b: a >= b),
-        ("<=", lambda a, b: a <= b),
-        ("!=", lambda a, b: a != b),
-        ("==", lambda a, b: a == b),
-        (">", lambda a, b: a > b),
-        ("<", lambda a, b: a < b),
-    ]:
-        if op_str in expr:
-            parts = expr.split(op_str)
-            if len(parts) == 2:
-                try:
-                    left = float(parts[0].strip())
-                    right = float(parts[1].strip())
-                    return op_func(left, right)
-                except ValueError:
-                    return False
-    return False
+        passed = compare(float(value), float(operand))
+    except ValueError:
+        if operation not in ("==", "!="):
+            raise ValueError("Ordered comparisons require numeric values.") from None
+        if len(operand) >= 2 and operand[0] == operand[-1] and operand[0] in "\"'":
+            operand = operand[1:-1]
+        passed = compare(value, operand)
+    return value, "true" if passed else "false"
 
 
 def _handle_delay(node: dict, inputs: dict, api_keys: dict) -> str:
@@ -323,7 +327,7 @@ def execute_pipeline(
     Returns a dict with:
         - status: "success" | "error"
         - outputs: { node_id: value } for every executed node
-        - final_output: the output of the first Output node found (or last node)
+        - final_output: the output of the first executed Output node (or last executed node)
         - execution_order: list of node ids in execution order
         - error: error message if status == "error"
     """
@@ -336,27 +340,39 @@ def execute_pipeline(
     }
 
     try:
-        node_ids = [n["id"] for n in nodes]
+        node_ids = [n.get("id") for n in nodes]
+        validate_graph(node_ids, edges)
         node_map = {n["id"]: n for n in nodes}
         order = _topological_order(node_ids, edges)
-        result["execution_order"] = order
+        incoming_edges: dict[str, list[dict]] = defaultdict(list)
+        for edge in edges:
+            incoming_edges[edge["target"]].append(edge)
 
         outputs: dict[str, Any] = {}
+        branches: dict[str, str | None] = {}
 
         for nid in order:
             node = node_map[nid]
             ntype = node.get("type", "")
             handler = NODE_HANDLERS.get(ntype)
+            incoming = incoming_edges[nid]
+            resolved_inputs = _build_inputs(nid, incoming, outputs, branches)
+            if incoming and not resolved_inputs:
+                continue
+            result["execution_order"].append(nid)
 
             if handler is None:
                 outputs[nid] = f"[unknown node type: {ntype}]"
                 continue
 
-            resolved_inputs = _build_inputs(nid, edges, outputs)
             try:
                 out = handler(node, resolved_inputs, api_keys)
+                if ntype == "condition":
+                    out, branches[nid] = out
                 outputs[nid] = out
             except Exception as e:
+                if ntype == "condition":
+                    branches[nid] = None
                 outputs[nid] = f"[error: {e}]"
                 # Continue executing other nodes but note the error
                 result["status"] = "error"
@@ -365,11 +381,11 @@ def execute_pipeline(
         result["outputs"] = outputs
 
         # Find the final output: prefer customOutput nodes, else last node
-        output_nodes = [n for n in nodes if n.get("type") == "customOutput"]
+        output_nodes = [n for n in nodes if n.get("type") == "customOutput" and n["id"] in outputs]
         if output_nodes:
             result["final_output"] = outputs.get(output_nodes[0]["id"], "")
-        elif order:
-            result["final_output"] = outputs.get(order[-1], "")
+        elif outputs:
+            result["final_output"] = outputs[next(reversed(outputs))]
 
     except ValueError as e:
         result["status"] = "error"
