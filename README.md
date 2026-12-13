@@ -109,8 +109,16 @@ blocks outbound requests from these nodes. Redirects are disabled.
 
 ### Public hosting
 
-[Deploy to Render](https://render.com/deploy?repo=https%3A%2F%2Fgithub.com%2Fshaikahad-tech%2FAgentic-Work-Flow-)
-uses a free native Python web service with a built React frontend.
+AWS Amplify Basic hosts the browser app. The Python API runs on AWS Lambda
+with a Function URL.
+
+1. Verify the AWS account is on an active Free account plan and Amplify
+   is on its Basic plan. The AWS account Free plan ends when credits run
+   out or after six months.
+2. Deploy the serverless backend with AWS SAM. Set the `AmplifyOrigin`
+   parameter to the HTTPS URL of the Amplify production environment.
+3. Set the Amplify build variable `REACT_APP_API_BASE` to the Lambda
+   Function URL returned by the stack, then deploy the frontend.
 
 `APP_PUBLIC_MODE=1` requires visitor-supplied API keys for runs and blocks
 API Request nodes. Each run allows up to 30 nodes, 60 connections, three

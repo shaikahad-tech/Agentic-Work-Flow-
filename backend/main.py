@@ -75,7 +75,7 @@ app = FastAPI(title="Agentic Work Flow API", version="1.0.0")
 if PUBLIC_MODE:
     app.add_middleware(PublicRequestLimit)
 
-allowed_hosts = os.environ.get("APP_ALLOWED_HOSTS") or os.environ.get("RENDER_EXTERNAL_HOSTNAME")
+allowed_hosts = os.environ.get("APP_ALLOWED_HOSTS")
 if allowed_hosts:
     app.add_middleware(
         TrustedHostMiddleware,
@@ -93,14 +93,15 @@ async def validation_error(_request: Request, exc: RequestValidationError):
     return JSONResponse(status_code=422, content={"detail": detail})
 
 
-# Allow the React dev server to call this API.
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["http://localhost:3000", "http://127.0.0.1:3000"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+# Lambda Function URLs supply CORS through their own configuration.
+if not os.environ.get("AWS_LAMBDA_FUNCTION_NAME"):
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=["http://localhost:3000", "http://127.0.0.1:3000"],
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
 
 
 # ---------------------------------------------------------------------------

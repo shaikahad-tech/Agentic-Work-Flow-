@@ -12,6 +12,7 @@ import { useState } from 'react';
 import { useStore } from './store';
 import { shallow } from 'zustand/shallow';
 import { DEFAULT_MAX_TOKENS } from './nodes/llmNode';
+import { apiUrl } from './api';
 
 const selector = (state) => ({
   nodes: state.nodes,
@@ -145,7 +146,7 @@ export const SubmitButton = ({ apiKeys, defaultModel }) => {
     setError(null);
     setAnalyzeResult(null);
     try {
-      const response = await fetch('/pipelines/parse', {
+      const response = await fetch(apiUrl('/pipelines/parse'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ nodes, edges }),
@@ -174,7 +175,7 @@ export const SubmitButton = ({ apiKeys, defaultModel }) => {
         ...node,
         data: { model: defaultModel, max_tokens: DEFAULT_MAX_TOKENS, ...node.data },
       } : node);
-      const response = await fetch('/pipelines/run', {
+      const response = await fetch(apiUrl('/pipelines/run'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ nodes: runNodes, edges, api_keys: apiKeys }),

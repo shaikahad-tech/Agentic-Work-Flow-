@@ -1,0 +1,38 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: Agentic Work Flow public API for an Amplify-hosted frontend.
+
+Parameters:
+  AmplifyOrigin:
+    Type: String
+    Description: HTTPS origin of the Amplify frontend, without a path or trailing slash.
+    AllowedPattern: '^https://[a-zA-Z0-9-]+(\.[a-zA-Z0-9-]+)+$'
+    ConstraintDescription: Enter an HTTPS origin such as https://main.example.amplifyapp.com.
+
+Resources:
+  PipelineApi:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: backend/
+      Handler: lambda_handler.handler
+      Runtime: python3.12
+      Architectures:
+        - arm64
+      MemorySize: 256
+      Timeout: 30
+      Environment:
+        Variables:
+          APP_PUBLIC_MODE: '1'
+      FunctionUrlConfig:
+        AuthType: NONE
+        Cors:
+          AllowOrigins:
+            - !Ref AmplifyOrigin
+          AllowMethods: [GET, POST]
+          AllowHeaders: [Content-Type]
+          MaxAge: 300
+
+Outputs:
+  PipelineApiUrl:
+    Description: HTTPS base URL of the pipeline API.
+    Value: !GetAtt PipelineApiUrl.FunctionUrl

@@ -4,6 +4,7 @@ import { PipelineUI } from './ui';
 import { SubmitButton } from './submit';
 import { getApiKeys, SettingsPanel } from './settings';
 import { DEFAULT_LLM_MODELS, ModelCatalog } from './nodes/llmNode';
+import { apiUrl } from './api';
 
 function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -17,7 +18,7 @@ function App() {
 
   useEffect(() => {
     const controller = new AbortController();
-    fetch('/models', {
+    fetch(apiUrl('/models'), {
       headers: { Accept: 'application/json' },
       signal: controller.signal,
     })
