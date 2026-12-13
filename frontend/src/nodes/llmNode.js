@@ -6,8 +6,13 @@
 import { createContext, useContext } from 'react';
 import { BaseNode } from './BaseNode';
 
-const DEFAULT_MODEL = 'gemini-3.5-flash-lite';
-export const ModelCatalog = createContext([DEFAULT_MODEL]);
+export const DEFAULT_LLM_MODELS = {
+  google: 'gemini-3.5-flash-lite',
+  openai: 'gpt-4o-mini',
+  anthropic: 'claude-haiku-4-5-20251001',
+};
+export const DEFAULT_MAX_TOKENS = 256;
+export const ModelCatalog = createContext([DEFAULT_LLM_MODELS.google]);
 
 const config = {
   title: 'LLM',
@@ -28,23 +33,23 @@ const config = {
     },
     {
       name: 'max_tokens',
-      label: 'Max Tokens',
-      type: 'text',
-      placeholder: '1000',
-      default: '1000',
+      label: 'Max output tokens',
+      type: 'number',
+      default: DEFAULT_MAX_TOKENS,
     },
   ],
 };
 
 export const LLMNode = (props) => {
   const models = useContext(ModelCatalog);
-  const options = [...new Set([DEFAULT_MODEL, ...models, ...(props.data?.model ? [props.data.model] : [])])];
+  const selectedModel = props.data?.model;
+  const options = [...new Set(selectedModel ? [...models, selectedModel] : models)];
   const modelField = {
     name: 'model',
     label: 'Model',
     type: 'select',
     options,
-    default: DEFAULT_MODEL,
+    default: models[0],
   };
 
   return <BaseNode {...props} config={{ ...config, fields: [modelField, ...config.fields] }} />;

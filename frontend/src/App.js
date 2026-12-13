@@ -2,12 +2,18 @@ import { useEffect, useState } from 'react';
 import { PipelineToolbar } from './toolbar';
 import { PipelineUI } from './ui';
 import { SubmitButton } from './submit';
-import { SettingsPanel } from './settings';
-import { ModelCatalog } from './nodes/llmNode';
+import { getApiKeys, SettingsPanel } from './settings';
+import { DEFAULT_LLM_MODELS, ModelCatalog } from './nodes/llmNode';
 
 function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [models, setModels] = useState([]);
+  const [apiKeys, setApiKeys] = useState(getApiKeys);
+  const [catalog, setCatalog] = useState(null);
+  const configuredProviders = Object.keys(DEFAULT_LLM_MODELS).filter((provider) => apiKeys[provider]);
+  const models = configuredProviders.flatMap((provider) => [
+    DEFAULT_LLM_MODELS[provider], ...(catalog?.providers?.[provider] ?? []),
+  ]);
+  const hasKey = configuredProviders.length > 0;
 
   useEffect(() => {
     const controller = new AbortController();
@@ -16,8 +22,8 @@ function App() {
       signal: controller.signal,
     })
       .then((response) => response.ok ? response.json() : {})
-      .then(({ all_models }) => {
-        if (Array.isArray(all_models)) setModels(all_models);
+      .then((data) => {
+        if (data.providers) setCatalog(data);
       })
       .catch(() => {
         // The LLM node can still use its default while the API is unavailable.
@@ -33,7 +39,7 @@ function App() {
           <span className="app-name">Pipeline Builder</span>
         </div>
         <div className="header-actions">
-          <SubmitButton />
+          <SubmitButton apiKeys={apiKeys} defaultModel={models[0]} />
           <button
             className="btn btn-secondary btn-icon"
             onClick={() => setSettingsOpen(true)}
@@ -43,11 +49,32 @@ function App() {
           </button>
         </div>
       </header>
-      <PipelineToolbar />
-      <ModelCatalog.Provider value={models}>
-        <PipelineUI />
-      </ModelCatalog.Provider>
-      <SettingsPanel open={settingsOpen} onClose={() => setSettingsOpen(false)} />
+      {hasKey ? (
+        <>
+          <PipelineToolbar enableApiRequests={catalog?.public_mode === false} />
+          <ModelCatalog.Provider value={models}>
+            <PipelineUI />
+          </ModelCatalog.Provider>
+        </>
+      ) : (
+        <main className="workflow-setup">
+          <section className="workflow-setup-card">
+            <h1>Add an API key to get started</h1>
+            <p>Choose Gemini, OpenAI, or Anthropic. Then you can add and connect nodes to run a workflow.</p>
+            <button className="btn btn-primary" onClick={() => setSettingsOpen(true)}>
+              Add API key
+            </button>
+          </section>
+        </main>
+      )}
+      <SettingsPanel
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        onSave={(keys) => {
+          setApiKeys(keys);
+          setSettingsOpen(false);
+        }}
+      />
     </div>
   );
 }

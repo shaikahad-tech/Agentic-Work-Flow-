@@ -26,13 +26,56 @@ from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from engine import execute_pipeline, validate_graph
 from llm import AVAILABLE_MODELS, ALL_MODELS
 
-app = FastAPI(title="Agentic Work Flow API", version="1.0.0")
+PUBLIC_MODE = os.environ.get("APP_PUBLIC_MODE") == "1"
+MAX_PUBLIC_REQUEST_BYTES = 128 * 1024
 
-allowed_hosts = os.environ.get("APP_ALLOWED_HOSTS")
+
+class PublicRequestLimit:
+    def __init__(self, app: ASGIApp):
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send):
+        if scope["type"] != "http" or not (
+            scope["method"] == "POST" and scope["path"] in ("/pipelines/parse", "/pipelines/run")
+        ):
+            await self.app(scope, receive, send)
+            return
+
+        body = bytearray()
+        while True:
+            message = await receive()
+            if message["type"] == "http.disconnect":
+                return
+            chunk = message.get("body", b"")
+            if len(body) + len(chunk) > MAX_PUBLIC_REQUEST_BYTES:
+                response = JSONResponse({"detail": "Pipeline request exceeds 128 KiB."}, status_code=413)
+                await response(scope, receive, send)
+                return
+            body.extend(chunk)
+            if not message.get("more_body", False):
+                break
+
+        async def buffered_receive():
+            nonlocal body
+            if body is None:
+                return await receive()
+            content = bytes(body)
+            body = None
+            return {"type": "http.request", "body": content, "more_body": False}
+
+        await self.app(scope, buffered_receive, send)
+
+
+app = FastAPI(title="Agentic Work Flow API", version="1.0.0")
+if PUBLIC_MODE:
+    app.add_middleware(PublicRequestLimit)
+
+allowed_hosts = os.environ.get("APP_ALLOWED_HOSTS") or os.environ.get("RENDER_EXTERNAL_HOSTNAME")
 if allowed_hosts:
     app.add_middleware(
         TrustedHostMiddleware,
@@ -140,7 +183,7 @@ def _resolve_api_keys(request_keys: dict[str, str]) -> dict[str, str]:
         val = (request_keys.get(provider) or "").strip()
         if val:
             merged[provider] = val
-        elif env_map[provider]:
+        elif not PUBLIC_MODE and env_map[provider]:
             merged[provider] = env_map[provider]
     return merged
 
@@ -157,7 +200,7 @@ def read_root():
 @app.get("/models")
 def get_models():
     """Return the catalogue of available models grouped by provider."""
-    return {"providers": AVAILABLE_MODELS, "all_models": ALL_MODELS}
+    return {"providers": AVAILABLE_MODELS, "all_models": ALL_MODELS, "public_mode": PUBLIC_MODE}
 
 
 @app.get("/keys")
@@ -168,9 +211,9 @@ def get_keys():
     Does NOT return the actual key values.
     """
     return {
-        "openai": bool(os.environ.get("OPENAI_API_KEY")),
-        "anthropic": bool(os.environ.get("ANTHROPIC_API_KEY")),
-        "google": bool(os.environ.get("GOOGLE_API_KEY")),
+        "openai": not PUBLIC_MODE and bool(os.environ.get("OPENAI_API_KEY")),
+        "anthropic": not PUBLIC_MODE and bool(os.environ.get("ANTHROPIC_API_KEY")),
+        "google": not PUBLIC_MODE and bool(os.environ.get("GOOGLE_API_KEY")),
     }
 
 
@@ -200,11 +243,16 @@ def run_pipeline(req: RunRequest):
     LLM nodes are present, and returns the output of every node.
     """
     api_keys = _resolve_api_keys(req.api_keys)
+    if not api_keys:
+        raise HTTPException(status_code=400, detail="Add an API key in Settings before running a workflow.")
+    if PUBLIC_MODE and not req.edges:
+        raise HTTPException(status_code=422, detail="Connect workflow nodes before running.")
 
     result = execute_pipeline(
         [node.model_dump() for node in req.nodes],
         [edge.model_dump() for edge in req.edges],
         api_keys,
+        public=PUBLIC_MODE,
     )
     return result
 

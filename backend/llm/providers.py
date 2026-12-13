@@ -129,13 +129,20 @@ def _google_chat(
         raise ValueError("Invalid Gemini model ID.")
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 
-    contents: list[dict[str, Any]] = [{"role": "user", "parts": [{"text": prompt}]}]
+    generation_config: dict[str, Any] = {
+        "temperature": temperature,
+        "maxOutputTokens": max_tokens,
+    }
+    thinking_level = {
+        "gemini-3.5-flash-lite": "MINIMAL",
+        "gemini-3.8-flash": "LOW",
+    }.get(model)
+    if thinking_level:
+        generation_config["thinkingConfig"] = {"thinkingLevel": thinking_level}
+
     body: dict[str, Any] = {
-        "contents": contents,
-        "generationConfig": {
-            "temperature": temperature,
-            "maxOutputTokens": max_tokens,
-        },
+        "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+        "generationConfig": generation_config,
     }
     if system:
         body["systemInstruction"] = {"parts": [{"text": system}]}
@@ -165,7 +172,7 @@ def chat_completion(
     system: str,
     prompt: str,
     temperature: float = 0.7,
-    max_tokens: int = 1000,
+    max_tokens: int = 256,
 ) -> str:
     """Call the right LLM provider and return the assistant's text reply.
 

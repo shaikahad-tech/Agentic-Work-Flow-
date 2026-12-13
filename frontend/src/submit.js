@@ -11,7 +11,7 @@
 import { useState } from 'react';
 import { useStore } from './store';
 import { shallow } from 'zustand/shallow';
-import { getApiKeys } from './settings';
+import { DEFAULT_MAX_TOKENS } from './nodes/llmNode';
 
 const selector = (state) => ({
   nodes: state.nodes,
@@ -128,7 +128,7 @@ const RunModal = ({ result, error, onClose }) => {
 // ---------------------------------------------------------------------------
 // Submit button cluster
 // ---------------------------------------------------------------------------
-export const SubmitButton = () => {
+export const SubmitButton = ({ apiKeys, defaultModel }) => {
   const { nodes, edges } = useStore(selector, shallow);
   const [analyzeResult, setAnalyzeResult] = useState(null);
   const [runResult, setRunResult] = useState(null);
@@ -136,6 +136,9 @@ export const SubmitButton = () => {
   const [modal, setModal] = useState(null); // 'analyze' | 'run' | null
   const [analyzing, setAnalyzing] = useState(false);
   const [running, setRunning] = useState(false);
+  const ready = Boolean(defaultModel) && edges.some(({ source, target }) =>
+    source !== target && nodes.some(({ id }) => id === source) && nodes.some(({ id }) => id === target)
+  );
 
   const handleAnalyze = async () => {
     setAnalyzing(true);
@@ -167,11 +170,14 @@ export const SubmitButton = () => {
     setError(null);
     setRunResult(null);
     try {
-      const apiKeys = getApiKeys();
+      const runNodes = nodes.map((node) => node.type === 'llm' ? {
+        ...node,
+        data: { model: defaultModel, max_tokens: DEFAULT_MAX_TOKENS, ...node.data },
+      } : node);
       const response = await fetch('/pipelines/run', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ nodes, edges, api_keys: apiKeys }),
+        body: JSON.stringify({ nodes: runNodes, edges, api_keys: apiKeys }),
       });
       if (!response.ok) throw new Error(`Backend returned ${response.status}`);
       const data = await response.json();
@@ -195,14 +201,14 @@ export const SubmitButton = () => {
         <button
           className="btn btn-secondary btn-sm"
           onClick={handleAnalyze}
-          disabled={analyzing || running}
+          disabled={!ready || analyzing || running}
         >
           {analyzing ? 'Analyzing…' : 'Analyze'}
         </button>
         <button
           className="btn btn-primary"
           onClick={handleRun}
-          disabled={analyzing || running}
+          disabled={!ready || analyzing || running}
         >
           {running ? 'Running…' : '▶ Run pipeline'}
         </button>

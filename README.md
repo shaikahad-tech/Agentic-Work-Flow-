@@ -15,7 +15,8 @@ integration.**
   node type has a handler that receives upstream outputs and produces its
   own output.
 - **Real LLM calls** — OpenAI, Anthropic Claude, and Google Gemini.
-  New LLM nodes select Gemini 3.5 Flash-Lite by default.
+  New LLM nodes select a lightweight model for a configured provider
+  and cap responses at 256 output tokens by default.
   No provider SDK required — all calls go through `httpx`.
 - **API key management** — a settings panel (⚙ icon) lets you enter keys
   in the browser. Keys are stored in `localStorage` and sent with each run
@@ -106,6 +107,16 @@ HTTPS origins to enable API Request nodes. For example, set it to
 `https://api.example.com,https://weather.example.com`. An empty list
 blocks outbound requests from these nodes. Redirects are disabled.
 
+### Public hosting
+
+[Deploy to Render](https://render.com/deploy?repo=https%3A%2F%2Fgithub.com%2Fshaikahad-tech%2FAgentic-Work-Flow-)
+uses a free native Python web service with a built React frontend.
+
+`APP_PUBLIC_MODE=1` requires visitor-supplied API keys for runs and blocks
+API Request nodes. Each run allows up to 30 nodes, 60 connections, three
+LLM calls, 1,024 output tokens per LLM call, and five seconds of total delay.
+Keys are used for the request and are never saved on the server.
+
 ### Tests
 
 ```bash
@@ -115,10 +126,10 @@ CI=true npm --prefix frontend test -- --watchAll=false --runInBand
 
 ## Adding API keys
 
-1. Open the app
-2. Click the **⚙** gear icon in the top-right
-3. Enter your API keys for OpenAI, Anthropic, and/or Google
-4. Click **Save keys**
+1. Open the app and click **Add API key**.
+2. Enter an API key for Google Gemini, OpenAI, or Anthropic.
+3. Click **Save keys** to open the builder.
+4. Connect at least two nodes and click **Run pipeline** when ready.
 
 You only need a key for the provider whose model you're using. For
 example, if your LLM node uses `gpt-4o`, you only need an OpenAI key.

@@ -1,0 +1,16 @@
+services:
+  - type: web
+    name: agentic-work-flow
+    runtime: python
+    plan: free
+    autoDeployTrigger: "off"
+    buildCommand: npm --prefix frontend ci --no-audit --no-fund && CI=true npm --prefix frontend run build && pip install -r backend/requirements.txt
+    startCommand: uvicorn main:app --app-dir backend --host 0.0.0.0 --port "$PORT" --limit-concurrency 16 --no-access-log
+    healthCheckPath: /healthz
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.13"
+      - key: NODE_VERSION
+        value: "22"
+      - key: APP_PUBLIC_MODE
+        value: "1"

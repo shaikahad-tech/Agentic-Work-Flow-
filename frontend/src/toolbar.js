@@ -14,12 +14,12 @@ const NODE_PALETTE = [
   { type: 'note', label: 'Note', icon: '✎' },
 ];
 
-export const PipelineToolbar = () => {
+export const PipelineToolbar = ({ enableApiRequests }) => {
     return (
         <div className="toolbar">
-            <span className="toolbar-hint">Drag a node onto the canvas</span>
+            <span className="toolbar-hint">Drag nodes onto the canvas, then connect an output on the right to an input on the left.</span>
             <div className="toolbar-nodes">
-                {NODE_PALETTE.map((node) => (
+                {NODE_PALETTE.filter(({ type }) => type !== 'api' || enableApiRequests).map((node) => (
                     <DraggableNode key={node.type} {...node} />
                 ))}
             </div>

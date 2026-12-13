@@ -14,7 +14,7 @@ const PROVIDERS = [
     id: 'openai',
     label: 'OpenAI',
     placeholder: 'sk-...',
-    hint: 'For GPT-4o, GPT-4o-mini, o1, o3, etc.',
+    hint: 'For OpenAI models',
     url: 'https://platform.openai.com/api-keys',
   },
   {
@@ -33,49 +33,43 @@ const PROVIDERS = [
   },
 ];
 
-const loadKeys = () => {
+const cleanKeys = (keys) => Object.fromEntries(
+  PROVIDERS.map(({ id }) => [id, typeof keys?.[id] === 'string' ? keys[id].trim() : ''])
+    .filter(([, value]) => value)
+);
+
+export const getApiKeys = () => {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    return raw ? JSON.parse(raw) : {};
+    return cleanKeys(JSON.parse(localStorage.getItem(STORAGE_KEY)));
   } catch {
     return {};
   }
 };
 
-const saveKeys = (keys) => {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(keys));
-};
-
-export const getApiKeys = () => loadKeys();
-
-export const SettingsPanel = ({ open, onClose }) => {
-  const [keys, setKeys] = useState(loadKeys);
-  const [saved, setSaved] = useState(false);
+export const SettingsPanel = ({ open, onClose, onSave }) => {
+  const [keys, setKeys] = useState(getApiKeys);
 
   useEffect(() => {
     if (open) {
-      setKeys(loadKeys());
-      setSaved(false);
+      setKeys(getApiKeys());
     }
   }, [open]);
 
   const handleChange = (providerId, value) => {
     const updated = { ...keys, [providerId]: value };
     setKeys(updated);
-    setSaved(false);
   };
 
   const handleSave = () => {
-    saveKeys(keys);
-    setSaved(true);
-    setTimeout(() => setSaved(false), 2000);
+    const saved = cleanKeys(keys);
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(saved));
+    onSave(saved);
   };
 
   const handleClear = (providerId) => {
     const updated = { ...keys };
     delete updated[providerId];
     setKeys(updated);
-    saveKeys(updated);
   };
 
   if (!open) return null;
@@ -85,7 +79,7 @@ export const SettingsPanel = ({ open, onClose }) => {
       <div className="settings-panel" onClick={(e) => e.stopPropagation()}>
         <div className="settings-header">
           <h2 className="modal-title">API Keys</h2>
-          <button className="settings-close" onClick={onClose}>✕</button>
+          <button className="settings-close" aria-label="Close API keys" onClick={onClose}>✕</button>
         </div>
         <p className="settings-subtitle">
           Keys are stored in your browser's localStorage and sent with each
@@ -95,7 +89,7 @@ export const SettingsPanel = ({ open, onClose }) => {
           {PROVIDERS.map((p) => (
             <div key={p.id} className="settings-field">
               <div className="settings-field-header">
-                <label className="settings-field-label">{p.label}</label>
+                <label className="settings-field-label" htmlFor={`key-${p.id}`}>{p.label}</label>
                 <a
                   href={p.url}
                   target="_blank"
@@ -107,6 +101,7 @@ export const SettingsPanel = ({ open, onClose }) => {
               </div>
               <div className="settings-field-row">
                 <input
+                  id={`key-${p.id}`}
                   type="password"
                   className="settings-field-input"
                   value={keys[p.id] || ''}
@@ -129,7 +124,6 @@ export const SettingsPanel = ({ open, onClose }) => {
           ))}
         </div>
         <div className="settings-actions">
-          {saved && <span className="settings-saved">✓ Saved</span>}
           <button className="btn btn-primary" onClick={handleSave}>
             Save keys
           </button>

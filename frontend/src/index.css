@@ -64,6 +64,25 @@ code {
   background: var(--bg);
 }
 
+.workflow-setup {
+  flex: 1;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+}
+
+.workflow-setup-card {
+  width: min(100%, 460px);
+  padding: 24px;
+  background: var(--surface);
+  border: var(--border);
+  box-shadow: var(--shadow-sm);
+}
+
+.workflow-setup-card p {
+  margin: 12px 0 20px;
+}
+
 /* ---- header ---------------------------------------------------------------- */
 
 .app-header {

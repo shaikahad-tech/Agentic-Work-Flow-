@@ -5,6 +5,49 @@ from engine import NODE_HANDLERS, execute_pipeline
 
 
 class PipelineTests(unittest.TestCase):
+    def test_public_llm_defaults_to_256_output_tokens(self):
+        node = {"id": "model", "type": "llm", "data": {"prompt": "Hello"}}
+        with patch("engine.chat_completion", return_value="Hi") as complete:
+            result = execute_pipeline([node], [], {}, public=True)
+        self.assertEqual(result["final_output"], "Hi")
+        self.assertEqual(complete.call_args.args[-1], 256)
+
+    def test_local_llm_accepts_legacy_token_field_within_limit(self):
+        node = {"id": "model", "type": "llm", "data": {"maxTokens": 4096}}
+        with patch("engine.chat_completion", return_value="Hi") as complete:
+            result = execute_pipeline([node], [], {})
+            complete.assert_called_once()
+            self.assertEqual(complete.call_args.args[-1], 4096)
+            self.assertEqual(result["status"], "success")
+            complete.reset_mock()
+            node["data"]["maxTokens"] = 4097
+            result = execute_pipeline([node], [], {})
+        self.assertIn("between 1 and 4096", result["error"])
+        complete.assert_not_called()
+
+    def test_public_limits_are_enforced_before_any_node_runs(self):
+        model = {"id": "model", "type": "llm"}
+        delays = [
+            {"id": f"pause-{i}", "type": "delay", "data": {"seconds": 3}}
+            for i in range(2)
+        ]
+        cases = [
+            ([{"id": "request", "type": "api"}], [], "API Request nodes"),
+            ([{"id": f"model-{i}", "type": "llm"} for i in range(3)], [], "3 LLM nodes"),
+            ([{"id": "large", "type": "llm", "data": {"max_tokens": 1025}}], [], "1024"),
+            (delays, [], "5 seconds of total delay"),
+            ([{"id": f"note-{i}", "type": "note"} for i in range(30)], [], "30 nodes"),
+            ([], [{"source": "model", "target": "model"}] * 61, "60 connections"),
+        ]
+        for nodes, edges, error in cases:
+            with self.subTest(error=error):
+                with patch("engine.chat_completion") as complete:
+                    result = execute_pipeline([model, *nodes], edges, {}, public=True)
+                self.assertEqual(result["status"], "error")
+                self.assertIn(error, result["error"])
+                self.assertEqual(result["execution_order"], [])
+                complete.assert_not_called()
+
     def test_condition_runs_only_selected_branch_and_its_output(self):
         nodes = [
             {"id": "input", "type": "customInput"},

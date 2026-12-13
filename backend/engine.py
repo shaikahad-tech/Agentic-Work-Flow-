@@ -23,6 +23,7 @@ re-run the same work.
 from __future__ import annotations
 
 import json
+import math
 import os
 import operator
 import re
@@ -173,6 +174,17 @@ def _handle_text(node: dict, inputs: dict, api_keys: dict) -> str:
     return _render_text(text, inputs)
 
 
+def _max_tokens(data: dict, upper_limit: int = 4096) -> int:
+    requested = data.get("max_tokens", data.get("maxTokens", 256))
+    try:
+        tokens = int(str(requested))
+    except ValueError:
+        tokens = 0
+    if not 1 <= tokens <= upper_limit:
+        raise ValueError(f"Max Tokens must be a whole number between 1 and {upper_limit}.")
+    return tokens
+
+
 def _handle_llm(node: dict, inputs: dict, api_keys: dict) -> str:
     data = _data(node)
     model = data.get("model", "gemini-3.5-flash-lite")
@@ -183,7 +195,7 @@ def _handle_llm(node: dict, inputs: dict, api_keys: dict) -> str:
         prompt = str(inputs.get("value", ""))
 
     temperature = float(data.get("temperature", 0.7))
-    max_tokens = int(data.get("max_tokens", data.get("maxTokens", 1000)))
+    max_tokens = _max_tokens(data)
 
     return chat_completion(api_keys, model, system, prompt, temperature, max_tokens)
 
@@ -282,10 +294,15 @@ def _handle_condition(node: dict, inputs: dict, api_keys: dict) -> tuple[str, st
     return value, "true" if passed else "false"
 
 
-def _handle_delay(node: dict, inputs: dict, api_keys: dict) -> str:
-    data = _data(node)
+def _delay_seconds(data: dict) -> float:
     seconds = float(data.get("seconds", 5))
-    time.sleep(min(seconds, 60))  # cap at 60s to avoid hanging
+    if not math.isfinite(seconds) or seconds < 0:
+        raise ValueError("Delay must be a finite, non-negative number of seconds.")
+    return seconds
+
+
+def _handle_delay(node: dict, inputs: dict, api_keys: dict) -> str:
+    time.sleep(min(_delay_seconds(_data(node)), 60))  # cap at 60s to avoid hanging
     return str(inputs.get("in", inputs.get("value", "")))
 
 
@@ -317,10 +334,34 @@ NODE_HANDLERS: dict[str, Any] = {
 # Execution
 # ---------------------------------------------------------------------------
 
+def _validate_public_workload(nodes: list[dict], edges: list[dict]) -> None:
+    if len(nodes) > 30 or len(edges) > 60:
+        raise ValueError("Public workflows support up to 30 nodes and 60 connections.")
+
+    llm_count = 0
+    delay_seconds = 0.0
+    for node in nodes:
+        node_type = node.get("type")
+        if node_type == "api":
+            raise ValueError("API Request nodes are unavailable in public workflows.")
+        if node_type == "llm":
+            llm_count += 1
+            _max_tokens(_data(node), upper_limit=1024)
+        if node_type == "delay":
+            delay_seconds += _delay_seconds(_data(node))
+
+    if llm_count > 3:
+        raise ValueError("Public workflows support up to 3 LLM nodes.")
+    if delay_seconds > 5:
+        raise ValueError("Public workflows support up to 5 seconds of total delay.")
+
+
 def execute_pipeline(
     nodes: list[dict],
     edges: list[dict],
     api_keys: dict[str, str],
+    *,
+    public: bool = False,
 ) -> dict[str, Any]:
     """Execute the full pipeline and return results.
 
@@ -340,6 +381,8 @@ def execute_pipeline(
     }
 
     try:
+        if public:
+            _validate_public_workload(nodes, edges)
         node_ids = [n.get("id") for n in nodes]
         validate_graph(node_ids, edges)
         node_map = {n["id"]: n for n in nodes}
